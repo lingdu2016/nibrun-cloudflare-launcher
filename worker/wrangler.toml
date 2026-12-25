@@ -1,0 +1,17 @@
+name = "multi-app-gateway"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+# 改成你的域名
+routes = [
+  { pattern = "slash.example.com", custom_domain = true },
+  { pattern = "ntfy.example.com", custom_domain = true },
+  { pattern = "files.example.com", custom_domain = true },
+  { pattern = "anylisten.example.com", custom_domain = true },
+]
+
+[vars]
+ORIGIN = "https://aaa.comz"   # 改成平台给你的链接
+
+# PROXY_KEY 用命令设置,不要写进文件:npx wrangler secret put PROXY_KEY

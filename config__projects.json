@@ -1,0 +1,176 @@
+{
+  "listenDefault": "58091",
+  "controlPort": 14500,
+  "sharedDir": "files",
+  "killServiceWorkers": [
+    "/sw.js"
+  ],
+  "defaults": {
+    "ADMIN_USERNAME": "admin"
+  },
+  "limits": {
+    "totalMB": 230,
+    "idleSeconds": 240,
+    "startTimeoutSeconds": 30,
+    "stopGraceSeconds": 10,
+    "crashLimit": 3,
+    "crashWindowSeconds": 60,
+    "crashCooldownSeconds": 300,
+    "allowSingleOverLimit": true
+  },
+  "groups": {
+    "slash": {
+      "memoryMB": 60
+    },
+    "ntfy": {
+      "memoryMB": 60
+    },
+    "files": {
+      "memoryMB": 90
+    },
+    "anylisten": {
+      "memoryMB": 120
+    }
+  },
+  "projects": [
+    {
+      "name": "slash",
+      "enabled": true,
+      "port": 14610,
+      "hostEnv": "SLASH_HOST",
+      "route": "/slash",
+      "args": [
+        "--mode",
+        "prod",
+        "--addr",
+        "127.0.0.1",
+        "--port",
+        "14610",
+        "--data",
+        "${DATA}/slash"
+      ],
+      "env": {
+        "GOGC": "50"
+      },
+      "envPrefix": ""
+    },
+    {
+      "name": "ntfy",
+      "enabled": true,
+      "port": 14590,
+      "hostEnv": "NTFY_HOST",
+      "route": "/ntfy",
+      "ignoreRegex": [
+        "^/[^/]+/(json|sse|ws|raw)$"
+      ],
+      "requireEnv": {
+        "ADMIN_PASSWORD": 8
+      },
+      "args": [
+        "serve"
+      ],
+      "env": {
+        "NTFY_BASE_URL": "https://${NTFY_HOST}",
+        "NTFY_LISTEN_HTTP": "127.0.0.1:14590",
+        "NTFY_CACHE_FILE": "${DATA}/ntfy/cache.db",
+        "NTFY_AUTH_FILE": "${DATA}/ntfy/user.db",
+        "NTFY_AUTH_DEFAULT_ACCESS": "deny-all",
+        "NTFY_ATTACHMENT_CACHE_DIR": "${DATA}/ntfy/attachments",
+        "NTFY_BEHIND_PROXY": "true",
+        "NTFY_PROXY_FORWARDED_HEADER": "X-Client-IP",
+        "NTFY_PASSWORD": "${ADMIN_PASSWORD}",
+        "NTFY_ENABLE_LOGIN": "true",
+        "NTFY_REQUIRE_LOGIN": "true",
+        "GOGC": "50"
+      },
+      "postStart": [
+        [
+          "user",
+          "add",
+          "--role=admin",
+          "--ignore-exists",
+          "${ADMIN_USERNAME}"
+        ],
+        [
+          "user",
+          "change-pass",
+          "${ADMIN_USERNAME}"
+        ]
+      ],
+      "envPrefix": ""
+    },
+    {
+      "name": "filebrowser",
+      "enabled": true,
+      "group": "files",
+      "port": 18081,
+      "hostEnv": "FILES_HOST",
+      "route": "/files",
+      "ignore": [
+        "/api/events",
+        "/api/tools/file-watcher/sse"
+      ],
+      "requireEnv": {
+        "ADMIN_PASSWORD": 8
+      },
+      "args": [
+        "-c",
+        "${RUN}/filebrowser/config.yaml"
+      ],
+      "env": {
+        "GOGC": "50"
+      },
+      "dirs": [
+        "tmp"
+      ],
+      "templates": {
+        "filebrowser.yaml.tmpl": "config.yaml"
+      },
+      "envPrefix": ""
+    },
+    {
+      "name": "anylisten",
+      "enabled": true,
+      "group": "anylisten",
+      "port": 14630,
+      "hostEnv": "ANYLISTEN_HOST",
+      "route": "/anylisten",
+      "bin": "/usr/bin/node",
+      "workdir": "app",
+      "args": [
+        "index.cjs"
+      ],
+      "requireEnv": {
+        "ADMIN_PASSWORD": 8
+      },
+      "env": {
+        "PORT": "14630",
+        "BIND_IP": "127.0.0.1",
+        "NODE_ENV": "production",
+        "DATA_PATH": "${DATA}/anylisten",
+        "LOGIN_PWD": "${ADMIN_PASSWORD}",
+        "ALLOW_PUBLIC_DIR": "${DATA}/files",
+        "NODE_OPTIONS": "--max-old-space-size=80 --max-semi-space-size=2"
+      }
+    },
+    {
+      "name": "rclone",
+      "enabled": true,
+      "cronOnly": true,
+      "envPrefix": "",
+      "env": {
+        "RCLONE_CONFIG": "${DATA}/rclone/rclone.conf",
+        "GOGC": "50"
+      },
+      "cron": [
+        {
+          "schedule": "0 19 * * *",
+          "bin": "/app/launcher/launcher",
+          "args": [
+            "backup"
+          ]
+        }
+      ]
+    }
+  ]
+}

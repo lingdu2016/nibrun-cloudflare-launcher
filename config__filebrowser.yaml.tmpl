@@ -1,0 +1,43 @@
+server:
+  cacheDir: {{q (print .Data "/filebrowser/tmp")}}
+  disableUpdateCheck: true
+  disablePreviews: true
+  numImageProcessors: 1
+  database:
+    path: {{q (print .Data "/filebrowser/database.sqlite")}}
+  indexSqlConfig:
+    cacheSizeMB: 8
+    batchSize: 200
+    walMode: false
+  sources:
+    - path: {{q .Data}}
+      name: "data"
+      config:
+        defaultEnabled: true
+        rules:
+          # 不让界面看到:程序配置(含密码)、数据库文件、File Browser 自己的目录
+          - folderName: "filebrowser"
+          - fileName: "config.yaml"
+          - fileEndsWith: ".db"
+          - fileEndsWith: ".db-wal"
+          - fileEndsWith: ".db-shm"
+          - fileEndsWith: ".sqlite"
+          - fileEndsWith: ".sqlite-wal"
+          - fileEndsWith: ".sqlite-shm"
+          # 符号链接不建索引(避免重复和循环)
+          - ignoreSymlinks: true
+          # 音乐目录:能浏览和操作,但不建索引(省内存)
+          - folderPath: "/files/music"
+            viewable: true
+http:
+  port: 18081
+  listen: "127.0.0.1"
+  baseURL: "/"
+  trustProxyHeaders: true
+  trustedProxies: ["127.0.0.1"]
+auth:
+  methods:
+    password:
+      enabled: true
+      adminUsername: {{q (env "ADMIN_USERNAME")}}
+      adminPassword: {{q (env "ADMIN_PASSWORD")}}
