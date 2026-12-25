@@ -1,4 +1,3 @@
-
 name: 构建和部署nibrun-cloudflare-launcher
 
 on:
@@ -14,12 +13,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
 
     steps:
-      # 获取仓库代码
       - uses: actions/checkout@v7
 
-      # 配置 Docker Buildx
       - uses: docker/setup-buildx-action@v4
 
       # 登录 GHCR
@@ -29,11 +28,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # 配置了 Docker Hub Secrets 才登录
+      - uses: docker/login-action@v4
+        if: ${{ env.DOCKERHUB_USERNAME != '' }}
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # 读取 versions.env
+      - id: versions
+        run: |
+          {
+            echo 'args<<EOF'
+            grep -vE '^\s*(#|$)' versions.env
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      # 镜像名必须全小写
+      - id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
       # 生成镜像标签
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=latest
             type=sha
@@ -46,6 +65,7 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          build-args: ${{ steps.versions.outputs.args }}
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -57,11 +77,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nib" --version
 
-      # 部署到现有 Nibrun App
+      # 部署到现有 nibrun 应用
       - name: Deploy to Nibrun
         env:
-          IMAGE_REF: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
-          APP_ID: 01a2ac1f-9ab6-7041-a69a-bd1695c953fb
+          IMAGE_REF: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+          APP_ID: 01a278f0-7012-7f10-b4d4-e1880586bc66
         run: |
           set -eu
 
