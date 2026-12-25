@@ -1,4 +1,4 @@
-# nibrun-stack
+# nibrun-cloudflare-launcher
 
 一个镜像里放多个项目,只用平台提供的一个链接;按域名分流,按需启动,并带每日自动备份。
 
