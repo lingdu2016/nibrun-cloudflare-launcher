@@ -15,106 +15,63 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
-    env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-
     steps:
+      # 获取仓库代码
       - uses: actions/checkout@v7
 
+      # 配置 Docker Buildx
       - uses: docker/setup-buildx-action@v4
 
-      # 生成小写 GHCR 镜像名称
-      - name: Set image name
-        id: vars
-        run: |
-          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nibrun-cloudflare-launcher" >> "$GITHUB_OUTPUT"
-
       # 登录 GHCR
-      - name: Login to GHCR
-        uses: docker/login-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 配置了 Docker Hub Secrets 才登录
-      - name: Login to Docker Hub
-        if: ${{ env.DOCKERHUB_USERNAME != '' }}
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      # 读取 versions.env
-      - name: Read versions
-        id: versions
-        run: |
-          {
-            echo 'args<<EOF'
-            if [ -f versions.env ]; then
-              grep -vE '^[[:space:]]*(#|$)' versions.env || true
-            fi
-            echo 'EOF'
-          } >> "$GITHUB_OUTPUT"
-
       # 生成镜像标签
-      - name: Generate image metadata
-        id: meta
+      - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ steps.vars.outputs.image }}
+          images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest
             type=sha
 
       # 构建并推送镜像
-      - name: Build and push image
+      - name: Build and push
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64
           push: true
-          provenance: false
-          build-args: ${{ steps.versions.outputs.args }}
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # 输出完整镜像 Digest
-      - name: Show image reference
-        env:
-          IMAGE: ${{ steps.vars.outputs.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          IMAGE_REF="${IMAGE}@${DIGEST}"
-          echo "Image: $IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
-
       # 安装 Nibrun CLI
       - name: Install Nibrun CLI
-        uses: nibrunhq/setup-cli@v1
+        run: |
+          curl -fsSL https://nibrun.com/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nib" --version
 
-      # 部署到现有 Nibrun 应用
+      # 部署到现有 Nibrun App
       - name: Deploy to Nibrun
         env:
-          IMAGE: ${{ steps.vars.outputs.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          APP_ID: ${{ vars.NIBRUN_APP_ID }}
+          IMAGE_REF: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+          APP_ID: 01a2ac1f-9ab6-7041-a69a-bd1695c953fb
         run: |
           set -eu
 
-          test -n "$DIGEST"
-          test -n "$APP_ID"
+          test -n "$IMAGE_REF"
 
-          IMAGE_REF="${IMAGE}@${DIGEST}"
-
-          echo "Deploying: $IMAGE_REF"
-          echo "Target App: $APP_ID"
+          echo "Deploying image: $IMAGE_REF"
 
           nib run "$IMAGE_REF" \
             --image \
             --program /app/launcher/launcher \
             --working-directory /app \
-            --port 58091 \
             --github-trusted-oidc \
             --app-id "$APP_ID"
