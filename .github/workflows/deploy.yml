@@ -3,6 +3,12 @@ name: 构建和部署nibrun-cloudflare-launcher
 on:
   push:
     branches: [main]
+    # 只有影响构建和部署的文件有变化时才运行;改 README、worker/ 等不触发
+    paths:
+      - 'Dockerfile'
+      - 'versions.env'
+      - '*__*'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 permissions:
