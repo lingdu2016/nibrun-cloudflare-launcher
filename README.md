@@ -1,122 +1,331 @@
-# Slash + ntfy + File Browser + any-listen + rclone 单应用部署
+# nibrun-cloudflare-launcher
 
-浏览器 → 项目域名(Cloudflare Worker)→ 平台唯一链接 → Go 启动器 → 127.0.0.1:端口
+一个镜像里放多个项目,只用平台提供的一个链接;按域名分流,按需启动,并带每日自动备份。
 
-下面用 aaa.comz 代表平台链接,example.com 代表你的域名。
+    浏览器 → 项目域名(Cloudflare Worker)→ 平台链接 → Go 启动器 → 127.0.0.1:端口 → 项目
 
-## 一、构建镜像
-1. 建议新建一个 GitHub 仓库,把压缩包里的全部内容传到仓库根目录(包括隐藏的 .github 文件夹;
-   网页传不上时用 Add file → Create new file,文件名输入 .github/workflows/docker.yml)。
-2. versions.env 里的 SLASH_IMAGE、NTFY_VERSION 请沿用你已经验证可用的值。
-3. 推送到 main 后,在 Actions 里等构建完成,摘要页会显示 ghcr.io/用户名/仓库名@sha256:…
-4. 仓库或镜像为私有时,在 nibrun 配置拉取凭证,或把 Package 设为 Public。
+每个项目独占一个域名的根路径 `/`。下文用 `aaa.comz` 代表平台链接,`example.com` 代表你的域名。
 
-## 二、nibrun 设置
-| 字段 | 值 |
-|---|---|
-| Image reference | 上一步的 ghcr.io/…@sha256:… |
-| Program | /app/launcher/launcher |
-| Working directory | /app |
-| HTTP port | 58091 |
-| HTTP access | Public |
+## 目录
+
+1. [在 nibrun 中部署](#在-nibrun-中部署)
+2. [在 Cloudflare 中部署](#在-cloudflare-中部署)
+3. [路由与内置项目](#路由与内置项目)
+4. [已占用的路径、名称和端口](#已占用的路径名称和端口)
+5. [环境变量与前缀规则](#环境变量与前缀规则)
+6. [定时任务与每日备份](#定时任务与每日备份)
+7. [升级版本](#升级版本)
+8. [增加项目 C](#增加项目-c)
+9. [已知行为与限制](#已知行为与限制)
+10. [客户端地址速查](#客户端地址速查)
+
+---
+
+## 在 nibrun 中部署
+
+在 nibrun 的 **Container image** 表单里填写:
+
+| 字段 | 填写内容 |
+| --- | --- |
+| **Image reference** | `ghcr.io/用户名/仓库名@sha256:<64位摘要>` |
+| **Program** | `/app/launcher/launcher` |
+| **Working directory** | `/app` |
+| **HTTP port** | `58091` |
+| **HTTP access** | `Public` |
 
 环境变量:
 
-| 变量 | 说明 |
-|---|---|
-| PROXY_KEY | 随机长字符串(至少 16 位,可用 `openssl rand -hex 32`),与 Worker 相同 |
-| SLASH_HOST | slash.example.com(只填域名,不带 https://) |
-| NTFY_HOST | ntfy.example.com |
-| FILES_HOST | files.example.com |
-| ANYLISTEN_HOST | anylisten.example.com |
-| ADMIN_PASSWORD | ntfy、File Browser、any-listen 的密码,建议 16 位以上(用户名默认 admin) |
-| RCLONE_KOOFR_USER / RCLONE_KOOFR_PASSWORD_PLAIN | 可选,每日备份到 Koofr 用 |
+| 变量 | 填写内容 |
+| --- | --- |
+| `PROXY_KEY` | 随机字符串,至少 16 位(可用 `openssl rand -hex 32`),与 Worker 一致 |
+| `SLASH_HOST` | `slash.example.com` |
+| `NTFY_HOST` | `ntfy.example.com` |
+| `FILES_HOST` | `files.example.com` |
+| `ANYLISTEN_HOST` | `anylisten.example.com` |
+| `ADMIN_PASSWORD` | ntfy、File Browser、any-listen 的密码,建议 16 位以上 |
+| `ADMIN_USERNAME` | 可选,默认 `admin` |
+| `RCLONE_KOOFR_USER` | 备份用的 Koofr 登录邮箱 |
+| `RCLONE_KOOFR_PASSWORD_PLAIN` | Koofr 应用专用密码原文 |
 
-不需要备份:把 config__projects.json 里 rclone 的 enabled 改成 false。
+`*_HOST` 只填域名,不带 `https://`、端口和路径。
 
-## 三、Cloudflare(二选一)
-域名须已托管在 Cloudflare。子域名如果已有 DNS 记录,先删除。
+### 镜像注意事项
+
+* 只用纯摘要格式,不要写成 `:tag@sha256:<digest>` 的混合格式。
+* 镜像为私有时,需在平台配置拉取凭证。
+* 用摘要部署后,换新镜像必须手动换摘要。
+* 部署后先验证数据是否持久:上传一个文件,重新部署,确认文件和账号还在。
+
+---
+
+## 在 Cloudflare 中部署
+
+前提:域名已托管在 Cloudflare。四个子域名如果已有 DNS 记录,先删除。不需要 Tunnel。
 
 ### 方法 A:网页操作
-1. Workers & Pages → Create → 从 Hello World 模板创建 → Deploy。
-2. Edit code,用 worker/worker.js 的内容整个替换 → Deploy。
+
+1. Workers & Pages → Create → Hello World → Deploy。
+2. Edit code,整个替换为下面的代码 → Deploy。
+
+```js
+// 浏览器 → 本 Worker(项目域名)→ 平台唯一链接 → Go 启动器
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const origin = new URL(env.ORIGIN);
+
+    const target = new URL(origin);
+    target.pathname = url.pathname;
+    target.search = url.search;
+
+    const upstream = new Request(target, request);
+    upstream.headers.set('X-Public-Host', url.host);
+    upstream.headers.set('X-Proxy-Key', env.PROXY_KEY);
+    upstream.headers.set('X-Client-IP', request.headers.get('CF-Connecting-IP') || '');
+
+    // no-store 很重要:各项目的上游地址相同,缓存会串项目
+    const response = await fetch(upstream, { redirect: 'manual', cache: 'no-store' });
+
+    const location = response.headers.get('Location');
+    if (location && response.status >= 300 && response.status < 400) {
+      const to = new URL(location, target);
+      if (to.host === origin.host) {
+        to.protocol = url.protocol;
+        to.host = url.host;
+        const headers = new Headers(response.headers);
+        headers.set('Location', to.href);
+        return new Response(null, { status: response.status, headers });
+      }
+    }
+    return response; // 原样返回,WebSocket 和 SSE 也适用
+  },
+};
+```
+
 3. Settings → Variables and Secrets:
-   - ORIGIN(Text)= https://aaa.comz
-   - PROXY_KEY(Secret)= 与 nibrun 相同
-4. Settings → Domains & Routes → Add → Custom domain,依次添加 slash、ntfy、files、anylisten 四个子域名。
-5. 同一页面关闭 workers.dev 地址。
+   * `ORIGIN`(Text)= `https://aaa.comz`
+   * `PROXY_KEY`(Secret)= 与 nibrun 相同
+4. Settings → Domains & Routes → Add → **Custom domain**,依次添加 `slash`、`ntfy`、`files`、`anylisten` 四个子域名。DNS 记录会自动生成。
+5. 关闭 `workers.dev` 地址。
 
 ### 方法 B:命令行
-先修改 worker/wrangler.toml 里的域名和 ORIGIN,然后:
 
-    cd worker
-    npx wrangler login
-    npx wrangler deploy
-    npx wrangler secret put PROXY_KEY
+修改 `worker/wrangler.toml` 里的域名和 `ORIGIN`,然后:
 
-## 四、验证(按顺序)
-1. 打开 https://ntfy.example.com/__gw/ping
-   应显示 `ok host="ntfy.example.com" known=true`。其余域名同样检查。
-2. 打开各项目,确认账号:
-   - Slash:注册第一个账号(公开地址,别拖延)
-   - ntfy:admin + ADMIN_PASSWORD
-   - File Browser:admin + ADMIN_PASSWORD
-   - any-listen:用 ADMIN_PASSWORD 登录
+```bash
+cd worker
+npx wrangler login
+npx wrangler deploy
+npx wrangler secret put PROXY_KEY
+```
+
+### 部署后验证
+
+1. 打开 `https://ntfy.example.com/__gw/ping`,应显示 `ok host="ntfy.example.com" known=true`。其余域名同样检查。
+2. 打开 Slash 注册第一个账号(地址是公开的,不要拖延),再登录其他项目。
 3. 等应用休眠后直接访问项目域名,确认能唤醒。
-4. https://aaa.comz/slash、/ntfy、/files、/anylisten 会跳到对应域名。
-5. 手机 ntfy 客户端的服务器地址改成 https://ntfy.example.com。
 
-## 常见问题
 | 现象 | 检查 |
-|---|---|
-| ping 显示 404 Not Found | 两边 PROXY_KEY 不一致,或平台没有传递自定义请求头 |
-| known=false | *_HOST 与访问的域名不一致 |
-| 打不开、522/502 类错误 | ORIGIN 是否正确;平台是否拦截 Worker 请求 |
-| “启动中”一直刷新或启动失败 | 看 nibrun 日志 |
-| “内存不足,请刷新页面” | 内存保护:刷新当前页面,会停掉闲置最久的项目 |
+| --- | --- |
+| ping 显示 404 | 两边 `PROXY_KEY` 不一致,或请求头没有传到 |
+| `known=false` | `*_HOST` 与访问的域名不一致 |
+| 521/522/502 类错误 | `ORIGIN` 是否正确,平台是否拦截 Worker 请求 |
+| “启动中”一直刷新 | 看 nibrun 日志 |
 
-## 行为说明
-- 项目闲置 4 分钟停止,合计内存预算 230 MB,见 config__projects.json 的 limits。
-- ntfy 订阅长连接和 File Browser 事件连接不算活动;休眠期间客户端收不到推送。
-- 开着的页面或客户端定期请求时,应用可能一直不休眠。
-- 上传大小和请求次数受 Cloudflare Workers 套餐限制。
-- File Browser 能管理 /app/data 下各项目的文件;数据库文件、config.yaml 和名为 filebrowser 的目录不显示。
-- 内存预算下 any-listen(120)和 File Browser(90)可以同时运行,再开其他项目会停掉最久没用的。
+---
 
-## 添加项目 C
-启动器源码、worker.js、工作流都不用改。
+## 路由与内置项目
+
+| 项目域名 | 平台链接快捷跳转 | 项目 |
+| --- | --- | --- |
+| `slash.example.com` | `aaa.comz/slash` | Slash(短链接) |
+| `ntfy.example.com` | `aaa.comz/ntfy` | ntfy(通知) |
+| `files.example.com` | `aaa.comz/files` | File Browser,根目录是 `/app/data` |
+| `anylisten.example.com` | `aaa.comz/anylisten` | any-listen 音乐播放器,可访问 `files` 目录 |
+| 无网页 | 无 | `rclone`,只做定时备份 |
+
+没有正确密钥的请求只能使用上面的快捷跳转,其余返回 404。
+
+---
+
+## 已占用的路径、名称和端口
+
+### 路径
+
+| 位置 | 路径 | 用途 |
+| --- | --- | --- |
+| 平台链接 | `/slash`、`/ntfy`、`/files`、`/anylisten` | 快捷跳转 |
+| 平台链接 | `/sw.js` | 清理旧版本残留的 Service Worker |
+| 各项目域名 | `/__gw/ping` | 链路自检,不启动项目 |
+| 各项目域名 | `/favicon.ico`、`/robots.txt`、`/.well-known/…`、`/apple-touch-icon…` | 不唤醒休眠的项目 |
+
+项目域名下的其他路径全部归该项目,项目之间不会冲突。ntfy 的主题 `backup` 用于接收备份通知。
+
+### 端口
+
+| 端口 | 谁占用 |
+| --- | --- |
+| `58091` | 启动器对外入口 |
+| `14500` | 启动器控制入口,只监听 `127.0.0.1` |
+| `14590` | ntfy |
+| `14610` | Slash |
+| `14630` | any-listen |
+| `18081` | File Browser |
+| `14650` 起 | 新项目使用 |
+
+### `/app/data` 下的文件夹
+
+| 文件夹 | 用途 |
+| --- | --- |
+| `files` | 共享文件区,音乐放在 `files/music/` |
+| `slash`、`ntfy`、`filebrowser`、`anylisten` | 各项目数据 |
+| `rclone` | `rclone.conf`、`backup.conf` 和任务锁 |
+
+新项目的 `name` 就是数据文件夹名,不能重复,不含空格、点和斜杠。
+
+---
+
+## 环境变量与前缀规则
+
+* **全局变量**:`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`LISTEN_PORT`(默认 `58091`,需与 HTTP port 一致)。
+* **项目独有变量**:写成 `项目名大写_原变量名`,启动器去掉前缀后交给项目。
+* **例外**:`slash`、`ntfy`、`filebrowser`、`rclone` 设置了 `"envPrefix": ""`,不做前缀转换。
+* `config__projects.json` 里 `env` 设置的值优先。`NTFY_BASE_URL` 会由 `NTFY_HOST` 自动生成,不用填。
+* `PROXY_KEY` 不会传给子项目。
+* 使用前缀转换的项目,`项目名_HOST` 也会以 `HOST` 传给它。项目会读取 `HOST` 时,要设置 `"envPrefix": ""`。
+
+---
+
+## 定时任务与每日备份
+
+### 当前的定时任务
+
+| 项目 | 时间(UTC) | 中国时间 | 执行内容 |
+| --- | --- | --- | --- |
+| `rclone` | `0 19 * * *` | 每天 03:00 | `launcher backup`,备份数据到 Koofr |
+
+Slash、ntfy、File Browser、any-listen 目前没有配置定时任务。
+
+### 运行方式
+
+* 启动器每次启动时,把 `config/projects.json` 里的 `cron` 写进平台任务表,并保留其他来源的任务。
+* 到点时平台唤醒应用,执行对应任务。
+* 文件锁防止同一任务重叠运行。
+* 平台限制:每个应用最多 10 个任务;错过不补跑,失败不重试;重新部署后任务表清空,启动器启动时重新注册。部署后请访问一次项目,并在日志里确认没有 `[cron]` 注册失败。
+
+### 添加定时任务
+
+在项目里加 `cron` 数组:
+
+```json
+"cron": [
+  { "schedule": "0 */6 * * *", "args": ["任务参数"] }
+]
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `schedule` | 五段 Cron 表达式,UTC |
+| `bin` | 可选,默认是项目自己的程序 |
+| `args` | 参数,`${DATA}` 展开为数据目录 |
+| `env` | 可选,只对该任务生效 |
+
+只有任务、没有网页的工具,加 `"cronOnly": true`,不需要端口、域名和内存登记。
+
+### 每日备份:rclone
+
+配置文件在 `/app/data/rclone/`,首次启动自动生成,用 File Browser 打开 `rclone` 文件夹即可编辑。账号密码只放在 nibrun 环境变量里,不要写进这两个文件。
+
+| 设置(`backup.conf`) | 默认值 |
+| --- | --- |
+| `enabled` | `yes` |
+| `remote` | `koofr:nibrun-backup` |
+| `exclude` | `filebrowser/tmp/**` |
+| `history_remote` | `koofr:nibrun-backup-history` |
+| `history_keep_days` | `30` |
+| `pause_projects` | `yes` |
+| `notify_topic` | `backup` |
+| `dry_run` | `no` |
+
+* **密码**:变量名带 `_PLAIN` 表示原文,启动器会转换成 rclone 要求的格式。不要同时设置带和不带 `_PLAIN` 的两个变量。
+* **流程**:暂停所有项目 → `rclone copy`(不删除远端文件)→ 清理过期历史版本 → 恢复项目 → 发 ntfy 通知。
+* **测试**:把 `schedule` 临时改为几分钟后,`dry_run = yes`,部署后看 `[cron]`、`[backup]` 日志。通过后改回。
+* **不需要备份**:把 `rclone` 的 `enabled` 改为 `false`。
+* **恢复**:从 Koofr 下载文件,在对应项目休眠时用 File Browser 上传回原位置。
+
+---
+
+## 升级版本
+
+修改 `versions.env` 后推送,构建完成后在 nibrun 换上新摘要。升级前先备份 `/app/data/`。
+
+| 变量 | 类型 |
+| --- | --- |
+| `FILEBROWSER_VERSION`、`NTFY_VERSION`、`RCLONE_VERSION` | Release 版本号 |
+| `ANYLISTEN_IMAGE`、`SLASH_IMAGE` | 完整镜像引用,建议固定摘要 |
+
+---
+
+## 增加项目 C
+
+启动器源码、`worker.js` 和工作流不用改。
 
 | 改哪里 | 做什么 |
-|---|---|
-| config__projects.json | groups 里登记内存;projects 里加一项(见下) |
-| Dockerfile | 下载或复制程序到 /app/apps/c/,在 isolated 阶段加一条检查 |
-| versions.env | 加版本号或镜像;Dockerfile 里声明对应 ARG |
-| nibrun | 添加环境变量 C_HOST=c.example.com |
-| Cloudflare | Worker 添加自定义域名 c.example.com(用 wrangler 的改 wrangler.toml) |
-| config__c.yaml.tmpl | 仅当项目必须用配置文件时新建 |
+| --- | --- |
+| `versions.env` | 加 `C_VERSION` 或 `C_IMAGE` |
+| `Dockerfile` | 声明对应 `ARG`;程序放到 `/app/apps/c/`;在 `isolated` 阶段加运行检查 |
+| `config__projects.json` | `groups` 登记内存,`projects` 加一项 |
+| nibrun | 添加 `C_HOST=c.example.com` |
+| Cloudflare | Worker 添加自定义域名 `c.example.com` |
+| `config__c.yaml.tmpl` | 仅当项目需要配置文件时新建 |
+| `README.md` | 补充域名、端口、文件夹和定时任务 |
 
-config__projects.json 示例:
+`groups` 里加 `"c": { "memoryMB": 60 }`,`projects` 里加:
 
-    "groups": { "c": { "memoryMB": 60 } }
+```json
+{
+  "name": "c",
+  "enabled": true,
+  "port": 14650,
+  "hostEnv": "C_HOST",
+  "route": "/c",
+  "args": [],
+  "env": { "PORT": "14650" },
+  "envPrefix": ""
+}
+```
 
-    {
-      "name": "c",
-      "enabled": true,
-      "port": 14660,
-      "hostEnv": "C_HOST",
-      "route": "/c",
-      "args": [],
-      "env": { "PORT": "14660" },
-      "envPrefix": ""
-    }
+* 静态程序放到 `/apps/c/c`;Node 项目参考 any-listen 的 `bin`、`workdir`;其他运行时要在 `Dockerfile` 里另外打包。
+* 仓库文件名里的 `__` 构建时会还原成 `/`,模板文件按 `config__名称.tmpl` 命名。
+* 程序只监听 `127.0.0.1`;需要访问网址时填 `https://${C_HOST}`。
+* 后台长连接路径写进 `ignore`,避免一直不休眠。
+* 最终镜像是 `scratch`,不要加入 busybox 或 Alpine 的 crontab。
 
-注意:
-- name 同时是 /app/apps/ 下的目录名、程序名和数据目录名;没写 group 时也是分组名。
-- 端口不能重复(已用:14500、14590、14610、14630、18081、58091),程序只监听 127.0.0.1。
-- 项目让你填访问网址时,用 "https://${C_HOST}"。
-- 有后台长连接的,把路径写进 ignore,避免一直不休眠。
-- 需要 Node 之类运行时的,参考 anylisten 的 bin、workdir 写法;其他语言运行时要在 Dockerfile 里另外打包。
+构建时会运行 `launcher -check`,但它不会真正启动项目。
 
-## 验证范围
-已测(本地 Worker 运行时 + 启动器):File Browser v2.1.0-stable 的页面资源、登录、上传、列目录,域名分流和快捷跳转。
-any-listen、Slash 在本地用替身程序测试;Docker 镜像构建和 nibrun 上的运行需要你部署确认。
+---
+
+## 已知行为与限制
+
+* 项目访问时才启动,闲置 4 分钟停止。
+* 内存预算 230 MB,不够时停掉最久没用的项目。页面提示“内存不足”时刷新即可。
+* ntfy 的持续订阅连接不唤醒项目,也不算活动;休眠期间客户端收不到推送。带 `poll=1` 的查询和发布请求会唤醒。
+* any-listen 页面保持长连接时会一直算作活动。
+* 备份期间应用暂停,访问者看到“正在备份数据”。
+* File Browser 不显示数据库文件、`config.yaml` 和名为 `filebrowser` 的目录;`files/music` 能浏览但不建索引。
+* File Browser、ntfy 的管理员密码每次启动按 `ADMIN_PASSWORD` 重置。
+* 上传大小和请求次数受 Cloudflare Workers 套餐限制。
+* 只适用于 nibrun。
+
+---
+
+## 客户端地址速查
+
+| 用途 | 地址 |
+| --- | --- |
+| Slash | `https://slash.example.com/` |
+| ntfy 网页端、手机客户端服务器地址 | `https://ntfy.example.com` |
+| ntfy 发布主题 | `https://ntfy.example.com/主题名`(需要账号) |
+| File Browser | `https://files.example.com/` |
+| WebDAV | `https://files.example.com/dav/data/`(密码用 API token) |
+| any-listen | `https://anylisten.example.com/` |
