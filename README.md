@@ -1,10 +1,10 @@
-# nibrun-cloudflare-lancher
+# nibrun-stack
 
 一个镜像里放多个项目,只用平台提供的一个链接;按域名分流,按需启动,并带每日自动备份。
 
     浏览器 → 项目域名(Cloudflare Worker)→ 平台链接 → Go 启动器 → 127.0.0.1:端口 → 项目
 
-每个项目独占一个域名的根路径 `/`。下文用 `aaa.comz` 代表平台链接,`example.com` 代表你的域名。
+每个项目独占一个域名的根路径 `/`。下文用 `example.nibrun.com` 代表平台链接,`example.com` 代表你的域名。
 
 ## 目录
 
@@ -132,7 +132,7 @@ export default {
 ```
 
 3. Settings → Variables and Secrets:
-   * `ORIGIN`(Text)= `https://aaa.comz`
+   * `ORIGIN`(Text)= `https://example.nibrun.com`
    * `PROXY_KEY`(Secret)= 与 nibrun 相同
 4. Settings → Domains & Routes → Add → **Custom domain**,依次添加 `slash`、`ntfy`、`files`、`anylisten` 四个子域名。DNS 记录会自动生成。
 5. 关闭 `workers.dev` 地址。
@@ -167,10 +167,10 @@ npx wrangler secret put PROXY_KEY
 
 | 项目域名 | 平台链接快捷跳转 | 项目 |
 | --- | --- | --- |
-| `slash.example.com` | `aaa.comz/slash` | Slash(短链接) |
-| `ntfy.example.com` | `aaa.comz/ntfy` | ntfy(通知) |
-| `files.example.com` | `aaa.comz/files` | File Browser,根目录是 `/app/data` |
-| `anylisten.example.com` | `aaa.comz/anylisten` | any-listen 音乐播放器,可访问 `files` 目录 |
+| `slash.example.com` | `example.nibrun.com/slash` | Slash(短链接) |
+| `ntfy.example.com` | `example.nibrun.com/ntfy` | ntfy(通知) |
+| `files.example.com` | `example.nibrun.com/files` | File Browser,根目录是 `/app/data` |
+| `anylisten.example.com` | `example.nibrun.com/anylisten` | any-listen 音乐播放器,可访问 `files` 目录 |
 | 无网页 | 无 | `rclone`,只做定时备份 |
 
 没有正确密钥的请求只能使用上面的快捷跳转,其余返回 404。
