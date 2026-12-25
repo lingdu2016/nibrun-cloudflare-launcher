@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      # 授权后把输出里 app: 后面的 ID 填到引号内;留空时只构建镜像,不部署
+      APP_ID: '01a2ac1f-9ab6-7041-a69a-bd1695c953fb'
 
     steps:
       - uses: actions/checkout@v7
@@ -72,16 +74,17 @@ jobs:
 
       # 安装 Nibrun CLI
       - name: Install Nibrun CLI
+        if: ${{ env.APP_ID != '' }}
         run: |
           curl -fsSL https://nibrun.com/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nib" --version
 
-      # 部署到现有 nibrun 应用
+      # 部署到上面 APP_ID 指定的应用
       - name: Deploy to Nibrun
+        if: ${{ env.APP_ID != '' }}
         env:
           IMAGE_REF: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
-          APP_ID: 01a278f0-7012-7f10-b4d4-e1880586bc66
         run: |
           set -eu
 
@@ -95,3 +98,7 @@ jobs:
             --working-directory /app \
             --github-trusted-oidc \
             --app-id "$APP_ID"
+
+      # 输出镜像引用,首次在 nibrun 手动部署时复制
+      - name: Show image reference
+        run: echo "${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
