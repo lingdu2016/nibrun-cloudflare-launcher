@@ -1,4 +1,4 @@
-# nibrun-cloudflare-launcher
+# nibrun-cloudflare-lancher
 
 一个镜像里放多个项目,只用平台提供的一个链接;按域名分流,按需启动,并带每日自动备份。
 
@@ -9,15 +9,16 @@
 ## 目录
 
 1. [在 nibrun 中部署](#在-nibrun-中部署)
-2. [在 Cloudflare 中部署](#在-cloudflare-中部署)
-3. [路由与内置项目](#路由与内置项目)
-4. [已占用的路径、名称和端口](#已占用的路径名称和端口)
-5. [环境变量与前缀规则](#环境变量与前缀规则)
-6. [定时任务与每日备份](#定时任务与每日备份)
-7. [升级版本](#升级版本)
-8. [增加项目 C](#增加项目-c)
-9. [已知行为与限制](#已知行为与限制)
-10. [客户端地址速查](#客户端地址速查)
+2. [GitHub 自动部署授权](#github-自动部署授权)
+3. [在 Cloudflare 中部署](#在-cloudflare-中部署)
+4. [路由与内置项目](#路由与内置项目)
+5. [已占用的路径、名称和端口](#已占用的路径名称和端口)
+6. [环境变量与前缀规则](#环境变量与前缀规则)
+7. [定时任务与每日备份](#定时任务与每日备份)
+8. [升级版本](#升级版本)
+9. [增加项目 C](#增加项目-c)
+10. [已知行为与限制](#已知行为与限制)
+11. [客户端地址速查](#客户端地址速查)
 
 ---
 
@@ -52,9 +53,37 @@
 ### 镜像注意事项
 
 * 只用纯摘要格式,不要写成 `:tag@sha256:<digest>` 的混合格式。
-* 镜像为私有时,需在平台配置拉取凭证。
-* 用摘要部署后,换新镜像必须手动换摘要。
+* 自动部署要求镜像公开:在 GitHub 的 Packages 里把镜像设为 Public。
+* 推送到 `main` 后,GitHub Actions 会自动构建镜像并按摘要部署;手动部署时需自己换摘要。
 * 部署后先验证数据是否持久:上传一个文件,重新部署,确认文件和账号还在。
+
+---
+
+## GitHub 自动部署授权
+
+首次推送只构建镜像,不部署。用 Actions 摘要页里的镜像引用在 nibrun 创建应用后,授权一次。
+
+在 GitHub Codespaces 终端执行:
+
+```bash
+# 1. 安装 Nibrun CLI
+curl -fsSL https://nibrun.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+
+# 2. 登录:打开提示的网址,输入验证码并确认
+nib login
+
+# 3. 授权(<应用名> 换成 nibrun 上的应用名,不保留尖括号)
+nib apps github-workflows set \
+  --app <应用名> \
+  --repository "$GITHUB_REPOSITORY" \
+  --workflow deploy.yml
+```
+
+4. 复制输出中 `app:` 后面的 ID。
+5. 填到 `.github/workflows/deploy.yml` 的 `APP_ID: ''` 引号内,提交后自动部署。
+
+仓库名由工作流和 Codespaces 自动获取,不用手填。应用名可用 `nib apps list` 查看。更换应用时重新授权并修改 `APP_ID`。
 
 ---
 
@@ -257,7 +286,7 @@ Slash、ntfy、File Browser、any-listen 目前没有配置定时任务。
 
 ## 升级版本
 
-修改 `versions.env` 后推送,构建完成后在 nibrun 换上新摘要。升级前先备份 `/app/data/`。
+修改 `versions.env` 后推送,工作流会自动构建并部署。升级前先备份 `/app/data/`。
 
 | 变量 | 类型 |
 | --- | --- |
