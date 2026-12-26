@@ -1,0 +1,23 @@
+// workjilu 工作日志
+// 提交前先在 nibrun 添加 WORKJILU_HOST 和 WORKJILU_JWT_SECRET,并在 Cloudflare 添加域名。
+{
+  "url": "",
+  "image": "ghcr.io/lingdu2016/workjilu@sha256:25edeca2271ff3680cf39fb3ac169c130b46ac5eea734168d641d74f3ee221fc",
+  "path": "/app",
+  "sha256": "",
+  "node": "start.js",
+  "args": [],
+  "memoryMB": 50,
+  "env": {
+    "NODE_ENV": "production",
+    "DATA_DIR": "${DATA}/workjilu",
+    "DATABASE_URL": "file:${DATA}/workjilu/worklog.db"
+  },
+  "requireEnv": { "WORKJILU_JWT_SECRET": 16 },
+  "enabled": true,
+  "port": 0,
+  "hostEnv": "",
+  "route": "",
+  "ignore": [],
+  "cron": []
+}
