@@ -37,6 +37,14 @@ RUN set -eux; \
     install -m 0755 /tmp/r/*/rclone /apps/rclone/rclone; \
     chmod +x /apps/ntfy/ntfy /apps/filebrowser/filebrowser
 
+# 按 config 里的 install 字段安装新增项目
+RUN apk add --no-cache jq tar xz && \
+    curl -fSL "https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz" \
+      | tar -xz -C /usr/local/bin crane
+COPY --from=restore /out/config/projects.json /tmp/projects.json
+COPY --from=restore /out/scripts/install.sh /tmp/install.sh
+RUN sh /tmp/install.sh /tmp/projects.json /apps
+
 # Node 运行环境(any-listen 需要)
 FROM alpine:3.22 AS runtime
 RUN apk add --no-cache nodejs icu-data-full tzdata ca-certificates libstdc++ && \

@@ -1,4 +1,4 @@
-# nibrun-cloudflare-launcher
+# nibrun-stack
 
 一个镜像里放多个项目,只用平台提供的一个链接;按域名分流,按需启动,并带每日自动备份。
 
@@ -54,7 +54,7 @@
 
 * 只用纯摘要格式,不要写成 `:tag@sha256:<digest>` 的混合格式。
 * 自动部署要求镜像公开:在 GitHub 的 Packages 里把镜像设为 Public。
-* 推送到 `main` 后,GitHub Actions 会自动构建镜像并按摘要部署;手动部署时需自己换摘要。
+* 推送到 `main` 且 `Dockerfile`、`versions.env`、带 `__` 的文件或工作流有改动时,GitHub Actions 自动构建并按摘要部署;只改 README 不构建;手动部署时需自己换摘要。
 * 部署后先验证数据是否持久:上传一个文件,重新部署,确认文件和账号还在。
 
 ---
@@ -278,6 +278,7 @@ Slash、ntfy、File Browser、any-listen 目前没有配置定时任务。
 
 * **密码**:变量名带 `_PLAIN` 表示原文,启动器会转换成 rclone 要求的格式。不要同时设置带和不带 `_PLAIN` 的两个变量。
 * **流程**:暂停所有项目 → `rclone copy`(不删除远端文件)→ 清理过期历史版本 → 恢复项目 → 发 ntfy 通知。
+* **日志**:写到 `/app/data/rclone/backup.log`,同时输出到 nibrun 应用日志。在 File Browser 打开 `rclone` 文件夹查看;超过 1 MB 轮换为 `backup.log.1`;时间为 UTC;日志文件不上传到备份端。
 * **测试**:把 `schedule` 临时改为几分钟后,`dry_run = yes`,部署后看 `[cron]`、`[backup]` 日志。通过后改回。
 * **不需要备份**:把 `rclone` 的 `enabled` 改为 `false`。
 * **恢复**:从 Koofr 下载文件,在对应项目休眠时用 File Browser 上传回原位置。
@@ -297,40 +298,83 @@ Slash、ntfy、File Browser、any-listen 目前没有配置定时任务。
 
 ## 增加项目 C
 
-启动器源码、`worker.js` 和工作流不用改。
+只改 `config__projects.json`。构建时 `scripts__install.sh` 按 `install` 字段安装程序。
 
-| 改哪里 | 做什么 |
-| --- | --- |
-| `versions.env` | 加 `C_VERSION` 或 `C_IMAGE` |
-| `Dockerfile` | 声明对应 `ARG`;程序放到 `/app/apps/c/`;在 `isolated` 阶段加运行检查 |
-| `config__projects.json` | `groups` 登记内存,`projects` 加一项 |
-| nibrun | 添加 `C_HOST=c.example.com` |
-| Cloudflare | Worker 添加自定义域名 `c.example.com` |
-| `config__c.yaml.tmpl` | 仅当项目需要配置文件时新建 |
-| `README.md` | 补充域名、端口、文件夹和定时任务 |
+### 1. 登记内存
 
-`groups` 里加 `"c": { "memoryMB": 60 }`,`projects` 里加:
+在 `groups` 里加:
+
+```json
+"c": { "memoryMB": 60 }
+```
+
+### 2. 在 `projects` 里加一段
+
+单个静态程序:
 
 ```json
 {
   "name": "c",
   "enabled": true,
+  "install": { "url": "https://github.com/作者/c/releases/download/v1.0.0/c-linux-amd64" },
   "port": 14650,
   "hostEnv": "C_HOST",
   "route": "/c",
-  "args": [],
-  "env": { "PORT": "14650" },
+  "args": ["--port", "14650", "--data", "${DATA}/c"],
+  "env": { "BASE_URL": "https://${C_HOST}" },
   "envPrefix": ""
 }
 ```
 
-* 静态程序放到 `/apps/c/c`;Node 项目参考 any-listen 的 `bin`、`workdir`;其他运行时要在 `Dockerfile` 里另外打包。
-* 仓库文件名里的 `__` 构建时会还原成 `/`,模板文件按 `config__名称.tmpl` 命名。
-* 程序只监听 `127.0.0.1`;需要访问网址时填 `https://${C_HOST}`。
-* 后台长连接路径写进 `ignore`,避免一直不休眠。
-* 最终镜像是 `scratch`,不要加入 busybox 或 Alpine 的 crontab。
+Node 项目(从官方镜像复制构建好的目录):
 
-构建时会运行 `launcher -check`,但它不会真正启动项目。
+```json
+{
+  "name": "c",
+  "enabled": true,
+  "install": { "image": "作者/c@sha256:摘要", "path": "/server" },
+  "port": 14650,
+  "hostEnv": "C_HOST",
+  "route": "/c",
+  "bin": "/usr/bin/node",
+  "workdir": "app",
+  "args": ["index.js"],
+  "env": { "PORT": "14650", "DATA_PATH": "${DATA}/c" },
+  "envPrefix": ""
+}
+```
+
+`args`、`env` 里的参数名只是示例,以项目文档为准。
+
+### install 写法
+
+| 字段 | 说明 |
+| --- | --- |
+| `url` | 下载地址。支持单个程序、`.tar.gz`、`.tgz`、`.tar.xz`、`.zip` |
+| `image` | 镜像引用,建议固定摘要。与 `url` 二选一 |
+| `path` | 压缩包或镜像内的路径。文件 = 单个程序;目录 = 整个项目。压缩包和镜像必填 |
+| `sha256` | 可选,校验下载文件 |
+
+### 可选字段
+
+| 字段 | 说明 |
+| --- | --- |
+| `requireEnv` | 必填变量及最小长度,如 `{ "C_PASSWORD": 8 }`。密码不要写进文件 |
+| `ignore` | 后台长连接路径,避免一直不休眠 |
+| `cron` | 定时任务,不填就不运行。Node 项目的 `args` 先写脚本名 |
+
+### 3. 提交前
+
+* 先在 nibrun 添加 `C_HOST` 和必填变量,在 Cloudflare Worker 添加域名。**缺少 `C_HOST` 时整个应用会启动失败。**
+* 提交后工作流自动构建部署。
+* 手动把域名、快捷路径、端口、数据目录和定时任务补进本 README。
+
+### 支持范围
+
+* 单个程序须是静态编译的 linux/amd64 程序。
+* Node 项目须已构建好(含依赖),版本与镜像里的 Node 兼容;原生模块须能在 Alpine(musl)上运行。
+* Python、Java 等要先在 `Dockerfile` 里加运行环境。
+* 构建通过不代表能运行,部署后访问一次确认。
 
 ---
 

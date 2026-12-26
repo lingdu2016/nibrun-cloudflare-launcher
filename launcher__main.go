@@ -1479,7 +1479,9 @@ func rcloneArgs(c *backupConf, src string) []string {
 		"--transfers", strconv.Itoa(c.Transfers), "--checkers", strconv.Itoa(c.Checkers),
 		"--retries", strconv.Itoa(c.Retries), "--low-level-retries", "10",
 		"--log-level", "NOTICE", "--stats", "5m", "--stats-log-level", "NOTICE", "--stats-one-line",
-		"--skip-links", "--exclude=rclone/.cron-*.lock"}
+		"--skip-links", "--exclude=rclone/.cron-*.lock",
+		// 日志在备份过程中还在写入,不上传
+		"--exclude=rclone/backup.log*"}
 	for _, ex := range c.Excludes {
 		args = append(args, "--exclude="+ex)
 	}
@@ -1501,7 +1503,7 @@ func pruneHistory(rclone string, c *backupConf, envv []string) {
 		cmd := exec.Command(rclone, args...)
 		cmd.Env = envv
 		if !quiet {
-			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			cmd.Stdout, cmd.Stderr = backupOut, backupOut
 		}
 		return cmd.Run()
 	}
@@ -1517,11 +1519,40 @@ func pruneHistory(rclone string, c *backupConf, envv []string) {
 	}
 }
 
+// 备份期间 rclone 的输出目的地;打开日志文件后同时写入 backup.log。
+var backupOut io.Writer = os.Stdout
+
+const backupLogMax = 1 << 20 // 超过 1 MB 轮换一次,只保留当前和上一份
+
+// 让启动器日志和 rclone 输出同时写到 rclone/backup.log。打不开文件时照常备份。
+func openBackupLog() (closeLog func()) {
+	path := filepath.Join(rcloneDir(), "backup.log")
+	if st, err := os.Stat(path); err == nil && st.Size() > backupLogMax {
+		if err := os.Rename(path, path+".1"); err != nil {
+			log.Printf("[backup] 轮换日志失败: %v", err)
+		}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		log.Printf("[backup] 无法写入日志文件: %v", err)
+		return func() {}
+	}
+	previous := log.Writer()
+	log.SetOutput(io.MultiWriter(previous, f))
+	backupOut = io.MultiWriter(os.Stdout, f)
+	return func() {
+		log.SetOutput(previous)
+		backupOut = os.Stdout
+		f.Close()
+	}
+}
+
 func runBackup(cliDryRun bool) error {
 	started := time.Now()
 	if err := ensureRcloneFiles(); err != nil {
 		return err
 	}
+	defer openBackupLog()()
 	c, err := parseBackupConf(filepath.Join(rcloneDir(), "backup.conf"))
 	if err != nil {
 		log.Printf("[backup] 配置有误: %v", err)
@@ -1585,7 +1616,7 @@ func runBackup(cliDryRun bool) error {
 		cmd.Env = append(cmd.Env, "RCLONE_CONFIG="+filepath.Join(rcloneDir(), "rclone.conf"))
 	}
 	cmd.Env = append(cmd.Env, "GOGC=50")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr = backupOut, backupOut
 	log.Printf("[backup] 开始:%s -> %s(历史版本=%v 试运行=%v)", src, c.Remote, c.KeepHistory, c.DryRun)
 	runErr := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {

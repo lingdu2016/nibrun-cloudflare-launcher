@@ -12,6 +12,6 @@ routes = [
 ]
 
 [vars]
-ORIGIN = "https://aaa.comz"   # 改成平台给你的链接
+ORIGIN = "https://example.nibrun.com"   # 改成平台给你的链接
 
 # PROXY_KEY 用命令设置,不要写进文件:npx wrangler secret put PROXY_KEY
