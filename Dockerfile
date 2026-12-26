@@ -41,9 +41,10 @@ RUN set -eux; \
 RUN apk add --no-cache jq tar xz && \
     curl -fSL "https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz" \
       | tar -xz -C /usr/local/bin crane
-COPY --from=restore /out/config/projects.json /tmp/projects.json
-COPY --from=restore /out/scripts/install.sh /tmp/install.sh
-RUN sh /tmp/install.sh /tmp/projects.json /apps
+COPY --from=restore /out/config /tmp/config
+COPY --from=restore /out/scripts /tmp/scripts
+RUN sh /tmp/scripts/merge.sh /tmp/config/projects.json /tmp/config/apps /tmp/merged.json && \
+    sh /tmp/scripts/install.sh /tmp/merged.json /apps
 
 # Node 运行环境(any-listen 需要)
 FROM alpine:3.22 AS runtime
@@ -68,6 +69,7 @@ COPY --from=slash /usr/local/slash/slash /newroot/app/apps/slash/slash
 COPY --from=anylisten /server/ /newroot/app/apps/anylisten/
 COPY --from=launcher /out/launcher /newroot/app/launcher/launcher
 COPY --from=restore /out/config /newroot/app/config
+COPY --from=apps /tmp/merged.json /newroot/app/config/projects.json
 RUN set -eux; mkdir -p /newroot/app/data; \
     chroot /newroot /app/apps/ntfy/ntfy --help > /dev/null; \
     chroot /newroot /app/apps/slash/slash --help > /dev/null; \

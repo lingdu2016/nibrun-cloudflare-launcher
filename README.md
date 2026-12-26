@@ -298,82 +298,61 @@ Slash、ntfy、File Browser、any-listen 目前没有配置定时任务。
 
 ## 增加项目 C
 
-只改 `config__projects.json`。构建时 `scripts__install.sh` 按 `install` 字段安装程序。
+1. 在 nibrun 添加 `C_HOST=c.example.com`,项目需要的密码等也加上(如 `C_PASSWORD`)。
+2. 在 Cloudflare Worker 添加自定义域名 `c.example.com`。
+3. 复制 `app.example.json`,改名为 `config__apps__c.json`,填写后提交。工作流自动构建部署。
+4. 手动把域名、快捷路径、数据目录和定时任务补进本 README。
 
-### 1. 登记内存
+**缺少 `C_HOST` 时整个应用会启动失败,所以第 1 步要先做。**
 
-在 `groups` 里加:
-
-```json
-"c": { "memoryMB": 60 }
-```
-
-### 2. 在 `projects` 里加一段
-
-单个静态程序:
+单个程序示例:
 
 ```json
 {
-  "name": "c",
-  "enabled": true,
-  "install": { "url": "https://github.com/作者/c/releases/download/v1.0.0/c-linux-amd64" },
-  "port": 14650,
-  "hostEnv": "C_HOST",
-  "route": "/c",
-  "args": ["--port", "14650", "--data", "${DATA}/c"],
-  "env": { "BASE_URL": "https://${C_HOST}" },
-  "envPrefix": ""
+  "url": "https://github.com/作者/c/releases/download/v1.0.0/c-linux-amd64",
+  "memoryMB": 60,
+  "args": ["--port", "${PORT}", "--data", "${DATA}/c"],
+  "env": { "BASE_URL": "https://${C_HOST}" }
 }
 ```
 
-Node 项目(从官方镜像复制构建好的目录):
+Node 项目示例:
 
 ```json
 {
-  "name": "c",
-  "enabled": true,
-  "install": { "image": "作者/c@sha256:摘要", "path": "/server" },
-  "port": 14650,
-  "hostEnv": "C_HOST",
-  "route": "/c",
-  "bin": "/usr/bin/node",
-  "workdir": "app",
-  "args": ["index.js"],
-  "env": { "PORT": "14650", "DATA_PATH": "${DATA}/c" },
-  "envPrefix": ""
+  "image": "作者/c@sha256:摘要",
+  "path": "/server",
+  "node": "index.js",
+  "memoryMB": 100,
+  "env": { "DATA_PATH": "${DATA}/c" }
 }
 ```
 
-`args`、`env` 里的参数名只是示例,以项目文档为准。
+参数名和变量名只是示例,以项目文档为准。全部字段见 `app.example.json`。
 
-### install 写法
+### 默认值
 
-| 字段 | 说明 |
+| 项 | 默认 |
 | --- | --- |
-| `url` | 下载地址。支持单个程序、`.tar.gz`、`.tgz`、`.tar.xz`、`.zip` |
-| `image` | 镜像引用,建议固定摘要。与 `url` 二选一 |
-| `path` | 压缩包或镜像内的路径。文件 = 单个程序;目录 = 整个项目。压缩包和镜像必填 |
-| `sha256` | 可选,校验下载文件 |
+| 项目名 | 文件名里的 `c` |
+| 端口 | 从 14650 起自动分配,用 `${PORT}` 引用 |
+| 域名变量 | `C_HOST` |
+| 快捷路径 | `/c` |
+| 环境变量 | `PORT`、`HOST=127.0.0.1`,可在 `env` 里覆盖 |
 
-### 可选字段
+### 环境变量
 
-| 字段 | 说明 |
-| --- | --- |
-| `requireEnv` | 必填变量及最小长度,如 `{ "C_PASSWORD": 8 }`。密码不要写进文件 |
-| `ignore` | 后台长连接路径,避免一直不休眠 |
-| `cron` | 定时任务,不填就不运行。Node 项目的 `args` 先写脚本名 |
+不保密的写在项目文件的 `env`。密码和连接串写在 nibrun,名称加 `C_` 前缀,项目收到时去掉前缀;在 `requireEnv` 里声明。
 
-### 3. 提交前
+### 删除或停用
 
-* 先在 nibrun 添加 `C_HOST` 和必填变量,在 Cloudflare Worker 添加域名。**缺少 `C_HOST` 时整个应用会启动失败。**
-* 提交后工作流自动构建部署。
-* 手动把域名、快捷路径、端口、数据目录和定时任务补进本 README。
+删除文件,或设 `"enabled": false`。`/app/data` 里的数据保留。
 
 ### 支持范围
 
-* 单个程序须是静态编译的 linux/amd64 程序。
-* Node 项目须已构建好(含依赖),版本与镜像里的 Node 兼容;原生模块须能在 Alpine(musl)上运行。
-* Python、Java 等要先在 `Dockerfile` 里加运行环境。
+* 静态编译的 linux/amd64 单个程序,或已构建好(含依赖)的 Node 项目。
+* Node 版本需与镜像兼容;原生模块须能在 Alpine(musl)上运行。
+* 其他运行环境,或需要配置模板、启动后初始化的项目,要改 `Dockerfile` 或 `config__projects.json`。
 * 构建通过不代表能运行,部署后访问一次确认。
 
 ---
