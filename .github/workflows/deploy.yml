@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # 【改】创建 Release 需要写权限
   packages: write
   id-token: write
 
@@ -56,6 +56,10 @@ jobs:
       - id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
+      # 【新增】版本标签:日期(北京时间)-提交号
+      - id: tag
+        run: echo "name=$(TZ=Asia/Shanghai date +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
       # 生成镜像标签
       - id: meta
         uses: docker/metadata-action@v6
@@ -63,6 +67,7 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=latest
+            type=raw,value=${{ steps.tag.outputs.name }}
             type=sha
 
       # 构建并推送镜像
@@ -77,6 +82,42 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # 【新增】从打好的镜像里读取项目清单,创建 Release
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.name }}
+          IMAGE_REF: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+
+          cid=$(docker create "$IMAGE_REF")
+          docker cp "$cid:/app/config/projects.json" /tmp/projects.json
+          docker rm "$cid" > /dev/null
+
+          {
+            printf '**拉取命令**\n\n```bash\ndocker pull %s\n```\n\n' "$IMAGE_REF"
+            printf '**包含项目**\n\n| 项目 | 来源 | 版本 |\n|---|---|---|\n'
+            jq -r --rawfile env_text versions.env '
+              ($env_text | split("\n") | map(sub("\r$"; "")
+                | select(test("^[A-Z0-9_]+="))
+                | capture("^(?<key>[A-Z0-9_]+)=(?<value>.*)$")) | from_entries) as $ver
+              | .projects[] | select(.enabled != false)
+              | (.name | ascii_upcase | gsub("-"; "_")) as $n
+              | (if (.install.image // "") != "" then .install.image
+                 elif (.install.url // "") != "" then .install.url
+                 else ($ver[$n + "_VERSION"] // $ver[$n + "_IMAGE"] // "-") end) as $src
+              | "| \(.name) | \(if .install then "新添加" else "内置" end) | `\($src)` |"
+            ' /tmp/projects.json
+          } > /tmp/notes.md
+
+          # 同一天重跑同一提交时更新原记录
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file /tmp/notes.md
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file /tmp/notes.md --target "$GITHUB_SHA"
+          fi
 
       # 安装 Nibrun CLI
       - name: Install Nibrun CLI
