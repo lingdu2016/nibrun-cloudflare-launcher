@@ -1,0 +1,39 @@
+// OpenTodo 待办清单  https://github.com/OpenTodoApp/OpenTodo
+//
+// ========== 操作步骤 ==========
+// 1. 在 nibrun 添加 OPENTODO_HOST,只填域名,不带 https:// (如 opentodo.example.com)。
+// 2. 在 nibrun 添加 OPENTODO_SETUP_TOKEN,至少 16 位随机字符。
+// 3. 在 Cloudflare Worker 添加同一个自定义域名。
+// 4. 提交本文件,等待 GitHub Actions 构建部署。
+// 5. 打开域名注册第一个账号,按提示填入 OPENTODO_SETUP_TOKEN 的值。
+//
+// ========== 注意事项 ==========
+// 项目休眠后,提醒推送和项目自带的定时备份不会执行,数据备份靠启动器的 rclone。
+// 默认不开放其他人注册。
+// 升级版本时,url 和 sha256 要一起换。
+{
+  "url": "https://github.com/OpenTodoApp/OpenTodo/releases/download/v1.29.0/opentodo-linux-amd64",
+  "image": "",
+  "path": "",
+  "sha256": "5d36e84df2d1843e0c56dc6390e7a384b8d381448604df325c2aa427840b2e0f",
+  "node": "",
+  "args": [],
+  // 内存预算(MB):本地测试刚启动约 60 MB
+  "memoryMB": 70,
+  "env": {
+    // 只监听本机,端口由启动器分配
+    "OPENTODO_ADDR": "127.0.0.1:${PORT}",
+    // 数据目录
+    "OPENTODO_DATA_DIR": "${DATA}/opentodo",
+    // 访问地址,必须和实际打开的域名一致
+    "OPENTODO_BASE_URL": "https://${OPENTODO_HOST}"
+  },
+  "requireEnv": { "OPENTODO_SETUP_TOKEN": 16 },
+  "enabled": true,
+  "port": 0,
+  "hostEnv": "",
+  "route": "",
+  // 实时同步的长连接,不让它阻止项目休眠
+  "ignore": ["/api/v1/sync/events", "/api/v1/relay/events"],
+  "cron": []
+}
